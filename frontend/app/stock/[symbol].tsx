@@ -65,12 +65,12 @@ interface AnalysisResult {
   risk_level: string;
 }
 
-type TimePeriod = '1mo' | '3mo' | '6mo' | '1y';
+type TimePeriod = '1d' | '1mo' | '3mo' | '6mo' | '1y';
 
 export default function StockDetailScreen() {
   const { symbol } = useLocalSearchParams<{ symbol: string }>();
   const insets = useSafeAreaInsets();
-  const [period, setPeriod] = useState<TimePeriod>('3mo');
+  const [period, setPeriod] = useState<TimePeriod>('1d');
 
   // Fetch stock data
   const { data: stockData, isLoading: stockLoading, error: stockError } = useQuery<StockData>({
@@ -160,11 +160,11 @@ export default function StockDetailScreen() {
     }
   };
 
-  // Prepare chart data
-  const chartData = historyData?.historical?.prices?.map((price, index) => ({
-    value: price,
-    dataPointText: index === historyData.historical.prices.length - 1 ? `$${price.toFixed(2)}` : '',
-  })) || [];
+  // Prepare chart data - sample for performance
+  const sampleRate = Math.max(1, Math.floor((historyData?.historical?.prices?.length || 0) / 80));
+  const chartData = historyData?.historical?.prices
+    ?.filter((_, index) => index % sampleRate === 0)
+    .map((price) => ({ value: price })) || [];
 
   if (stockLoading) {
     return (
@@ -233,7 +233,7 @@ export default function StockDetailScreen() {
         {/* Chart */}
         <View style={styles.chartSection}>
           <View style={styles.periodSelector}>
-            {(['1mo', '3mo', '6mo', '1y'] as TimePeriod[]).map((p) => (
+            {(['1d', '1mo', '3mo', '6mo', '1y'] as TimePeriod[]).map((p) => (
               <TouchableOpacity
                 key={p}
                 style={[styles.periodButton, period === p && styles.activePeriod]}
@@ -566,7 +566,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   periodButton: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     backgroundColor: '#1a1a1a',
     borderRadius: 8,
@@ -577,6 +577,7 @@ const styles = StyleSheet.create({
   periodText: {
     color: '#888',
     fontWeight: '600',
+    fontSize: 13,
   },
   activePeriodText: {
     color: '#fff',

@@ -61,12 +61,12 @@ interface AnalysisResult {
   risk_level: string;
 }
 
-type TimePeriod = 7 | 30 | 90 | 365;
+type TimePeriod = 1 | 7 | 30 | 90 | 365;
 
 export default function CryptoDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const [days, setDays] = useState<TimePeriod>(90);
+  const [days, setDays] = useState<TimePeriod>(1);
 
   // Fetch crypto data
   const { data: cryptoData, isLoading: cryptoLoading, error: cryptoError } = useQuery<CryptoData>({
@@ -164,11 +164,19 @@ export default function CryptoDetailScreen() {
     }
   };
 
-  // Prepare chart data - sample every nth point for performance
-  const sampleRate = Math.max(1, Math.floor((historyData?.historical?.prices?.length || 0) / 100));
+  // Prepare chart data - sample for performance
+  const sampleRate = Math.max(1, Math.floor((historyData?.historical?.prices?.length || 0) / 80));
   const chartData = historyData?.historical?.prices
     ?.filter((_, index) => index % sampleRate === 0)
     .map((price) => ({ value: price })) || [];
+
+  const getPeriodLabel = (d: TimePeriod) => {
+    if (d === 1) return '1D';
+    if (d === 7) return '7D';
+    if (d === 30) return '1M';
+    if (d === 90) return '3M';
+    return '1Y';
+  };
 
   if (cryptoLoading) {
     return (
@@ -246,14 +254,14 @@ export default function CryptoDetailScreen() {
         {/* Chart */}
         <View style={styles.chartSection}>
           <View style={styles.periodSelector}>
-            {([7, 30, 90, 365] as TimePeriod[]).map((d) => (
+            {([1, 7, 30, 90, 365] as TimePeriod[]).map((d) => (
               <TouchableOpacity
                 key={d}
                 style={[styles.periodButton, days === d && styles.activePeriod]}
                 onPress={() => setDays(d)}
               >
                 <Text style={[styles.periodText, days === d && styles.activePeriodText]}>
-                  {d === 365 ? '1Y' : `${d}D`}
+                  {getPeriodLabel(d)}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -396,13 +404,13 @@ export default function CryptoDetailScreen() {
               <View style={styles.indicatorItem}>
                 <Text style={styles.indicatorLabel}>SMA 20</Text>
                 <Text style={styles.indicatorValue}>
-                  ${historyData.indicators.sma_20?.toFixed(6) || 'N/A'}
+                  ${historyData.indicators.sma_20?.toFixed(2) || 'N/A'}
                 </Text>
               </View>
               <View style={styles.indicatorItem}>
                 <Text style={styles.indicatorLabel}>SMA 50</Text>
                 <Text style={styles.indicatorValue}>
-                  ${historyData.indicators.sma_50?.toFixed(6) || 'N/A'}
+                  ${historyData.indicators.sma_50?.toFixed(2) || 'N/A'}
                 </Text>
               </View>
             </View>
@@ -556,7 +564,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   periodButton: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     backgroundColor: '#1a1a1a',
     borderRadius: 8,
@@ -567,6 +575,7 @@ const styles = StyleSheet.create({
   periodText: {
     color: '#888',
     fontWeight: '600',
+    fontSize: 13,
   },
   activePeriodText: {
     color: '#fff',

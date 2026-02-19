@@ -41,6 +41,7 @@ export default function CompareScreen() {
   const [assets, setAssets] = useState<{ symbol: string; asset_type: string }[]>([]);
   const [newSymbol, setNewSymbol] = useState('');
   const [newAssetType, setNewAssetType] = useState<'stock' | 'crypto'>('stock');
+  const [comparisonResults, setComparisonResults] = useState<ComparisonAsset[]>([]);
 
   const compareMutation = useMutation<ComparisonAsset[]>({
     mutationFn: async () => {
@@ -51,6 +52,12 @@ export default function CompareScreen() {
       });
       if (!response.ok) throw new Error('Failed to compare assets');
       return response.json();
+    },
+    onSuccess: (data) => {
+      setComparisonResults(data);
+    },
+    onError: (error: Error) => {
+      Alert.alert('Error', error.message);
     },
   });
 
@@ -63,17 +70,20 @@ export default function CompareScreen() {
       Alert.alert('Limit Reached', 'You can compare up to 5 assets');
       return;
     }
-    if (assets.find(a => a.symbol.toLowerCase() === newSymbol.toLowerCase() && a.asset_type === newAssetType)) {
+    const symbolToAdd = newAssetType === 'stock' ? newSymbol.toUpperCase() : newSymbol.toLowerCase();
+    if (assets.find(a => a.symbol.toLowerCase() === symbolToAdd.toLowerCase() && a.asset_type === newAssetType)) {
       Alert.alert('Duplicate', 'This asset is already in the list');
       return;
     }
 
-    setAssets([...assets, { symbol: newSymbol.toUpperCase(), asset_type: newAssetType }]);
+    setAssets([...assets, { symbol: symbolToAdd, asset_type: newAssetType }]);
     setNewSymbol('');
+    setComparisonResults([]);
   };
 
   const removeAsset = (index: number) => {
     setAssets(assets.filter((_, i) => i !== index));
+    setComparisonResults([]);
   };
 
   const formatNumber = (num: number | undefined | null) => {
@@ -132,10 +142,10 @@ export default function CompareScreen() {
             </Text>
             <View style={[
               styles.changeBadge,
-              { backgroundColor: asset.change_percent >= 0 ? '#10b981' : '#ef4444' }
+              { backgroundColor: (asset.change_percent || 0) >= 0 ? '#10b981' : '#ef4444' }
             ]}>
               <Text style={styles.changeText}>
-                {asset.change_percent >= 0 ? '+' : ''}{asset.change_percent?.toFixed(2)}%
+                {(asset.change_percent || 0) >= 0 ? '+' : ''}{(asset.change_percent || 0).toFixed(2)}%
               </Text>
             </View>
           </View>
@@ -263,6 +273,7 @@ export default function CompareScreen() {
               value={newSymbol}
               onChangeText={setNewSymbol}
               autoCapitalize={newAssetType === 'stock' ? 'characters' : 'none'}
+              onSubmitEditing={addAsset}
             />
             <TouchableOpacity style={styles.addButton} onPress={addAsset}>
               <Ionicons name="add" size={24} color="#fff" />
@@ -281,7 +292,9 @@ export default function CompareScreen() {
                     styles.chip,
                     { borderColor: asset.asset_type === 'stock' ? '#3b82f6' : '#8b5cf6' }
                   ]}>
-                    <Text style={styles.chipText}>{asset.symbol}</Text>
+                    <Text style={styles.chipText}>
+                      {asset.asset_type === 'stock' ? asset.symbol : asset.symbol.toUpperCase()}
+                    </Text>
                     <TouchableOpacity onPress={() => removeAsset(index)}>
                       <Ionicons name="close-circle" size={18} color="#888" />
                     </TouchableOpacity>
@@ -311,15 +324,15 @@ export default function CompareScreen() {
         </View>
 
         {/* Comparison Results */}
-        {compareMutation.data && compareMutation.data.length > 0 && (
+        {comparisonResults.length > 0 && (
           <View style={styles.resultsSection}>
             <Text style={styles.sectionTitle}>Comparison Results</Text>
-            {compareMutation.data.map((asset, index) => renderComparisonCard(asset, index))}
+            {comparisonResults.map((asset, index) => renderComparisonCard(asset, index))}
           </View>
         )}
 
         {/* Empty State */}
-        {assets.length < 2 && !compareMutation.data && (
+        {assets.length < 2 && comparisonResults.length === 0 && (
           <View style={styles.emptyContainer}>
             <Ionicons name="git-compare-outline" size={64} color="#444" />
             <Text style={styles.emptyTitle}>Compare Assets</Text>
