@@ -414,7 +414,12 @@ async def get_crypto_history(coin_id: str, days: int = 90):
         prices_data = market_chart.get('prices', [])
         volumes_data = market_chart.get('total_volumes', [])
         
-        dates = [datetime.fromtimestamp(p[0]/1000).strftime('%Y-%m-%d') for p in prices_data]
+        # Format dates based on period
+        if days == 1:
+            dates = [datetime.fromtimestamp(p[0]/1000).strftime('%H:%M') for p in prices_data]
+        else:
+            dates = [datetime.fromtimestamp(p[0]/1000).strftime('%Y-%m-%d') for p in prices_data]
+        
         prices = [round(p[1], 6) for p in prices_data]
         volumes = [int(v[1]) for v in volumes_data]
         
