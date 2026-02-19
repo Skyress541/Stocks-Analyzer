@@ -645,6 +645,265 @@ async def remove_from_watchlist(item_id: str):
         raise HTTPException(status_code=404, detail="Item not found")
     return {"message": "Removed from watchlist"}
 
+# ============== PORTFOLIO ENDPOINTS ==============
+
+async def get_current_price(symbol: str, asset_type: str) -> float:
+    """Helper to get current price for any asset"""
+    try:
+        if asset_type == 'stock':
+            ticker = yf.Ticker(symbol)
+            info = ticker.info
+            return info.get('currentPrice') or info.get('regularMarketPrice', 0)
+        else:
+            coin = cg.get_coin_by_id(symbol.lower(), localization=False, tickers=False, community_data=False, developer_data=False)
+            return coin.get('market_data', {}).get('current_price', {}).get('usd', 0)
+    except Exception as e:
+        logger.warning(f"Error fetching price for {symbol}: {e}")
+        return 0
+
+@api_router.get("/portfolio")
+async def get_portfolio():
+    """Get portfolio with P&L calculations"""
+    holdings = await db.portfolio.find().to_list(100)
+    
+    holdings_with_pl = []
+    total_value = 0
+    total_cost = 0
+    
+    for h in holdings:
+        holding = PortfolioHolding(**h)
+        current_price = await get_current_price(holding.symbol, holding.asset_type)
+        current_value = current_price * holding.quantity
+        cost_basis = holding.buy_price * holding.quantity
+        profit_loss = current_value - cost_basis
+        profit_loss_percent = (profit_loss / cost_basis * 100) if cost_basis > 0 else 0
+        
+        holdings_with_pl.append(PortfolioHoldingWithPL(
+            id=holding.id,
+            symbol=holding.symbol,
+            name=holding.name,
+            asset_type=holding.asset_type,
+            quantity=holding.quantity,
+            buy_price=holding.buy_price,
+            buy_date=holding.buy_date,
+            current_price=round(current_price, 6),
+            current_value=round(current_value, 2),
+            cost_basis=round(cost_basis, 2),
+            profit_loss=round(profit_loss, 2),
+            profit_loss_percent=round(profit_loss_percent, 2),
+            notes=holding.notes
+        ))
+        
+        total_value += current_value
+        total_cost += cost_basis
+    
+    # Sort for top gainers and losers
+    sorted_holdings = sorted(holdings_with_pl, key=lambda x: x.profit_loss_percent, reverse=True)
+    top_gainers = [{"symbol": h.symbol, "profit_loss_percent": h.profit_loss_percent} for h in sorted_holdings[:3] if h.profit_loss_percent > 0]
+    top_losers = [{"symbol": h.symbol, "profit_loss_percent": h.profit_loss_percent} for h in sorted_holdings[-3:] if h.profit_loss_percent < 0]
+    
+    total_profit_loss = total_value - total_cost
+    total_profit_loss_percent = (total_profit_loss / total_cost * 100) if total_cost > 0 else 0
+    
+    return {
+        "holdings": [h.dict() for h in holdings_with_pl],
+        "summary": PortfolioSummary(
+            total_value=round(total_value, 2),
+            total_cost=round(total_cost, 2),
+            total_profit_loss=round(total_profit_loss, 2),
+            total_profit_loss_percent=round(total_profit_loss_percent, 2),
+            holdings_count=len(holdings_with_pl),
+            top_gainers=top_gainers,
+            top_losers=top_losers
+        ).dict()
+    }
+
+@api_router.post("/portfolio")
+async def add_to_portfolio(holding: PortfolioHoldingCreate):
+    """Add a new holding to portfolio"""
+    try:
+        buy_date = datetime.fromisoformat(holding.buy_date.replace('Z', '+00:00'))
+    except:
+        buy_date = datetime.utcnow()
+    
+    portfolio_holding = PortfolioHolding(
+        symbol=holding.symbol,
+        name=holding.name,
+        asset_type=holding.asset_type,
+        quantity=holding.quantity,
+        buy_price=holding.buy_price,
+        buy_date=buy_date,
+        notes=holding.notes
+    )
+    
+    await db.portfolio.insert_one(portfolio_holding.dict())
+    return portfolio_holding
+
+@api_router.put("/portfolio/{holding_id}")
+async def update_portfolio_holding(holding_id: str, holding: PortfolioHoldingCreate):
+    """Update a portfolio holding"""
+    try:
+        buy_date = datetime.fromisoformat(holding.buy_date.replace('Z', '+00:00'))
+    except:
+        buy_date = datetime.utcnow()
+    
+    update_data = {
+        "symbol": holding.symbol,
+        "name": holding.name,
+        "asset_type": holding.asset_type,
+        "quantity": holding.quantity,
+        "buy_price": holding.buy_price,
+        "buy_date": buy_date,
+        "notes": holding.notes
+    }
+    
+    result = await db.portfolio.update_one({"id": holding_id}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    
+    return {"message": "Holding updated"}
+
+@api_router.delete("/portfolio/{holding_id}")
+async def delete_portfolio_holding(holding_id: str):
+    """Delete a portfolio holding"""
+    result = await db.portfolio.delete_one({"id": holding_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    return {"message": "Holding deleted"}
+
+# ============== PRICE ALERTS ENDPOINTS ==============
+
+@api_router.get("/alerts")
+async def get_alerts():
+    """Get all price alerts with current status"""
+    alerts = await db.alerts.find().to_list(100)
+    alerts_with_status = []
+    
+    for a in alerts:
+        alert = PriceAlert(**a)
+        current_price = await get_current_price(alert.symbol, alert.asset_type)
+        
+        # Check if alert should be triggered
+        is_triggered = alert.is_triggered
+        if not is_triggered:
+            if alert.condition == 'above' and current_price >= alert.target_price:
+                is_triggered = True
+                await db.alerts.update_one(
+                    {"id": alert.id},
+                    {"$set": {"is_triggered": True, "triggered_at": datetime.utcnow()}}
+                )
+            elif alert.condition == 'below' and current_price <= alert.target_price:
+                is_triggered = True
+                await db.alerts.update_one(
+                    {"id": alert.id},
+                    {"$set": {"is_triggered": True, "triggered_at": datetime.utcnow()}}
+                )
+        
+        alerts_with_status.append({
+            **alert.dict(),
+            "current_price": round(current_price, 6),
+            "is_triggered": is_triggered,
+            "distance_percent": round((alert.target_price - current_price) / current_price * 100, 2) if current_price > 0 else 0
+        })
+    
+    return alerts_with_status
+
+@api_router.post("/alerts")
+async def create_alert(alert: PriceAlertCreate):
+    """Create a new price alert"""
+    price_alert = PriceAlert(
+        symbol=alert.symbol,
+        name=alert.name,
+        asset_type=alert.asset_type,
+        target_price=alert.target_price,
+        condition=alert.condition,
+        current_price_at_creation=alert.current_price
+    )
+    
+    await db.alerts.insert_one(price_alert.dict())
+    return price_alert
+
+@api_router.delete("/alerts/{alert_id}")
+async def delete_alert(alert_id: str):
+    """Delete a price alert"""
+    result = await db.alerts.delete_one({"id": alert_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"message": "Alert deleted"}
+
+# ============== COMPARE ASSETS ENDPOINT ==============
+
+@api_router.post("/compare")
+async def compare_assets(request: CompareRequest):
+    """Compare multiple assets side by side"""
+    comparisons = []
+    
+    for asset in request.assets[:5]:  # Limit to 5 assets
+        symbol = asset.get('symbol')
+        asset_type = asset.get('asset_type')
+        
+        try:
+            if asset_type == 'stock':
+                ticker = yf.Ticker(symbol)
+                info = ticker.info
+                hist = ticker.history(period="1y")
+                
+                current_price = info.get('currentPrice') or info.get('regularMarketPrice', 0)
+                prev_close = info.get('previousClose') or current_price
+                
+                # Calculate returns
+                if not hist.empty:
+                    start_price = hist['Close'].iloc[0]
+                    ytd_return = ((current_price - start_price) / start_price * 100) if start_price > 0 else 0
+                else:
+                    ytd_return = 0
+                
+                comparisons.append({
+                    'symbol': symbol,
+                    'name': info.get('shortName', symbol),
+                    'asset_type': 'stock',
+                    'current_price': round(current_price, 2),
+                    'change_percent': round((current_price - prev_close) / prev_close * 100, 2) if prev_close else 0,
+                    'market_cap': info.get('marketCap'),
+                    'pe_ratio': info.get('trailingPE'),
+                    'ytd_return': round(ytd_return, 2),
+                    'volume': info.get('volume'),
+                    'beta': info.get('beta'),
+                    '52w_high': info.get('fiftyTwoWeekHigh'),
+                    '52w_low': info.get('fiftyTwoWeekLow')
+                })
+                
+            else:  # crypto
+                coin = cg.get_coin_by_id(symbol.lower(), localization=False, tickers=False, community_data=False, developer_data=False)
+                market_data = coin.get('market_data', {})
+                
+                current_price = market_data.get('current_price', {}).get('usd', 0)
+                
+                comparisons.append({
+                    'symbol': coin.get('symbol', symbol).upper(),
+                    'name': coin.get('name', symbol),
+                    'asset_type': 'crypto',
+                    'current_price': current_price,
+                    'change_percent': round(market_data.get('price_change_percentage_24h', 0) or 0, 2),
+                    'market_cap': market_data.get('market_cap', {}).get('usd'),
+                    'volume_24h': market_data.get('total_volume', {}).get('usd'),
+                    'ytd_return': round(market_data.get('price_change_percentage_1y', 0) or 0, 2),
+                    'ath': market_data.get('ath', {}).get('usd'),
+                    'ath_change': round(market_data.get('ath_change_percentage', {}).get('usd', 0) or 0, 2),
+                    'market_cap_rank': market_data.get('market_cap_rank')
+                })
+                
+        except Exception as e:
+            logger.warning(f"Error comparing {symbol}: {e}")
+            comparisons.append({
+                'symbol': symbol,
+                'name': symbol,
+                'asset_type': asset_type,
+                'error': str(e)
+            })
+    
+    return comparisons
+
 # Include the router in the main app
 app.include_router(api_router)
 
