@@ -329,11 +329,16 @@ async def get_stock_data(symbol: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.get("/stock/{symbol}/history")
-async def get_stock_history(symbol: str, period: str = "3mo"):
+async def get_stock_history(symbol: str, period: str = "3mo", interval: str = "1d"):
     """Get historical stock data and technical indicators"""
     try:
         ticker = yf.Ticker(symbol.upper())
-        hist = ticker.history(period=period)
+        
+        # For intraday data (1d period), use 5m intervals
+        if period == "1d":
+            hist = ticker.history(period="1d", interval="5m")
+        else:
+            hist = ticker.history(period=period, interval=interval)
         
         if hist.empty:
             raise HTTPException(status_code=404, detail="No historical data found")
@@ -342,9 +347,15 @@ async def get_stock_history(symbol: str, period: str = "3mo"):
         hist_extended = ticker.history(period="1y")
         indicators = get_technical_indicators(hist_extended)
         
+        # Format dates based on period
+        if period == "1d":
+            dates = [d.strftime('%H:%M') for d in hist.index]
+        else:
+            dates = [d.strftime('%Y-%m-%d') for d in hist.index]
+        
         return {
             "historical": HistoricalData(
-                dates=[d.strftime('%Y-%m-%d') for d in hist.index],
+                dates=dates,
                 prices=[round(p, 2) for p in hist['Close'].tolist()],
                 volumes=[int(v) for v in hist['Volume'].tolist()]
             ),
