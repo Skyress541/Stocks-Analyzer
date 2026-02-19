@@ -119,6 +119,76 @@ class SearchResult(BaseModel):
     asset_type: str
     exchange: Optional[str] = None
 
+# Portfolio Models
+class PortfolioHolding(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    symbol: str
+    name: str
+    asset_type: str  # 'stock' or 'crypto'
+    quantity: float
+    buy_price: float
+    buy_date: datetime
+    notes: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class PortfolioHoldingCreate(BaseModel):
+    symbol: str
+    name: str
+    asset_type: str
+    quantity: float
+    buy_price: float
+    buy_date: str  # ISO format date string
+    notes: Optional[str] = None
+
+class PortfolioHoldingWithPL(BaseModel):
+    id: str
+    symbol: str
+    name: str
+    asset_type: str
+    quantity: float
+    buy_price: float
+    buy_date: datetime
+    current_price: float
+    current_value: float
+    cost_basis: float
+    profit_loss: float
+    profit_loss_percent: float
+    notes: Optional[str] = None
+
+class PortfolioSummary(BaseModel):
+    total_value: float
+    total_cost: float
+    total_profit_loss: float
+    total_profit_loss_percent: float
+    holdings_count: int
+    top_gainers: List[dict]
+    top_losers: List[dict]
+
+# Price Alert Models
+class PriceAlert(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    symbol: str
+    name: str
+    asset_type: str
+    target_price: float
+    condition: str  # 'above' or 'below'
+    current_price_at_creation: float
+    is_triggered: bool = False
+    triggered_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class PriceAlertCreate(BaseModel):
+    symbol: str
+    name: str
+    asset_type: str
+    target_price: float
+    condition: str
+    current_price: float
+
+# Compare Models
+class CompareRequest(BaseModel):
+    assets: List[dict]  # [{"symbol": "AAPL", "asset_type": "stock"}, ...]
+
 # Helper functions for technical indicators
 def calculate_rsi(prices: pd.Series, period: int = 14) -> float:
     if len(prices) < period + 1:
